@@ -1,9 +1,33 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>
-  <parent><groupId>ru.itmo.soa</groupId><artifactId>soa-lab2</artifactId><version>1.0.0</version></parent><artifactId>hr-service</artifactId><packaging>war</packaging>
+  <parent><groupId>ru.itmo.soa</groupId><artifactId>soa-lab2</artifactId><version>1.0.0</version></parent><artifactId>hr-service</artifactId>
+  <dependencyManagement>
+    <dependencies>
+      <dependency>
+        <groupId>org.springframework.boot</groupId><artifactId>spring-boot-dependencies</artifactId>
+        <version>${spring-boot.version}</version><type>pom</type><scope>import</scope>
+      </dependency>
+    </dependencies>
+  </dependencyManagement>
   <dependencies>
     <dependency><groupId>ru.itmo.soa</groupId><artifactId>common</artifactId><version>${project.version}</version></dependency>
-    <dependency><groupId>org.springframework</groupId><artifactId>spring-webmvc</artifactId><version>${spring.version}</version></dependency>
-    <dependency><groupId>jakarta.servlet</groupId><artifactId>jakarta.servlet-api</artifactId><version>6.0.0</version><scope>provided</scope></dependency>
+    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId></dependency>
+    <dependency><groupId>org.webjars</groupId><artifactId>swagger-ui</artifactId><version>5.32.2</version></dependency>
+    <dependency><groupId>org.webjars</groupId><artifactId>webjars-locator-lite</artifactId></dependency>
   </dependencies>
-  <build><finalName>ROOT</finalName><plugins><plugin><groupId>org.apache.maven.plugins</groupId><artifactId>maven-war-plugin</artifactId><configuration><webResources><resource><directory>${project.basedir}/../</directory><targetPath>docs</targetPath><includes><include>openapi.yaml</include><include>internal-api.yaml</include><include>index.html</include></includes></resource></webResources></configuration></plugin></plugins></build>
+  <build>
+    <finalName>hr-service</finalName>
+    <resources>
+      <resource><directory>src/main/resources</directory></resource>
+      <resource>
+        <directory>${project.basedir}/..</directory><targetPath>static/docs</targetPath>
+        <includes><include>openapi.yaml</include><include>internal-api.yaml</include><include>index.html</include></includes>
+      </resource>
+    </resources>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId><artifactId>spring-boot-maven-plugin</artifactId><version>${spring-boot.version}</version>
+        <executions><execution><goals><goal>repackage</goal></goals></execution></executions>
+      </plugin>
+    </plugins>
+  </build>
 </project>

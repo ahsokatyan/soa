@@ -1,9 +1,11 @@
 .runtime/
+/server_configurations/
 **/target/
 node_modules/
 *.log
 dist/
 README_for_prev_lab1.md
+README_lab2.md
 .env
 .env.*
 docs/

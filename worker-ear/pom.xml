@@ -1,0 +1,26 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>ru.itmo.soa</groupId><artifactId>soa-lab2</artifactId><version>1.0.0</version></parent>
+  <artifactId>worker-ear</artifactId>
+  <packaging>ear</packaging>
+  <dependencies>
+    <dependency><groupId>ru.itmo.soa</groupId><artifactId>worker-service</artifactId><version>${project.version}</version><type>war</type></dependency>
+    <dependency><groupId>ru.itmo.soa</groupId><artifactId>worker-ejb</artifactId><version>${project.version}</version><type>ejb</type></dependency>
+  </dependencies>
+  <build>
+    <finalName>workers</finalName>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId><artifactId>maven-ear-plugin</artifactId><version>3.4.0</version>
+        <configuration>
+          <version>10</version>
+          <defaultLibBundleDir>lib</defaultLibBundleDir>
+          <modules>
+            <webModule><groupId>ru.itmo.soa</groupId><artifactId>worker-service</artifactId><bundleFileName>workers.war</bundleFileName><contextRoot>/workers</contextRoot></webModule>
+            <ejbModule><groupId>ru.itmo.soa</groupId><artifactId>worker-ejb</artifactId><bundleFileName>worker-ejb.jar</bundleFileName></ejbModule>
+          </modules>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

@@ -1,6 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$projectRoot = Split-Path -Parent $PSScriptRoot
+. (Join-Path $PSScriptRoot 'local-env.ps1')
 Set-Location -LiteralPath $projectRoot
-$config = Get-Content -Raw -LiteralPath '.runtime/config/local.json' | ConvertFrom-Json
-& "$projectRoot/mvnw.cmd" -B -ntp verify -Pintegration "-Dworker.url=https://localhost:$($config.WorkerPort)/workers/api" "-Dhr.url=https://localhost:$($config.ClientPort)/api" "-Dtest.truststore=$projectRoot/.runtime/certs/truststore.p12"
+& "$projectRoot/mvnw.cmd" -B -ntp verify -Pintegration "-Dworker.url=$env:SOA_WORKER_URL" "-Dhr.url=https://localhost:$($settings.ClientPort)/api" "-Dtest.truststore=$env:SOA_TRUSTSTORE"
 if ($LASTEXITCODE -ne 0) { throw 'Verification failed. See verification/target/failsafe-reports.' }

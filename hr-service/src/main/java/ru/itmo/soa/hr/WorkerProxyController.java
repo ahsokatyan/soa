@@ -27,7 +27,8 @@ public class WorkerProxyController {
         var response=ResponseEntity.status(upstream.statusCode());
         for(String name:List.of("Content-Type","X-Total-Count","X-Total-Pages","Retry-After","Allow"))
             upstream.headers().firstValue(name).ifPresent(value -> response.header(name,value));
-        upstream.headers().firstValue("Location").ifPresent(value -> response.header("Location",worker.publicLocation(value,request.getContextPath())));
+        upstream.headers().firstValue("Location").ifPresent(value ->
+            response.header("Location", worker.publicLocation(value, request.getContextPath(), upstream.uri())));
         return response.body(upstream.body());
     }
 }

@@ -2,6 +2,7 @@ package ru.itmo.soa.hr;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
 import java.util.Map;
@@ -18,18 +19,12 @@ public class ClientConfig {
             ? Settings.get("PUBLIC_WORKER_URL","https://localhost:8443/workers/api")
             : request.getContextPath() + "/api";
         String publicHr=request.getContextPath() + "/api";
-        try(var input=request.getServletContext().getResourceAsStream("/docs/" + file)) {
+        try(var input=new ClassPathResource("static/docs/" + file).getInputStream()) {
             String yaml=new String(input.readAllBytes(),StandardCharsets.UTF_8)
                 .replace("https://localhost:8443/workers/api",publicWorker)
                 .replace("https://localhost:8444/api",publicHr);
             return ResponseEntity.ok().contentType(MediaType.parseMediaType("application/yaml;charset=UTF-8"))
                 .cacheControl(CacheControl.noStore()).body(yaml.getBytes(StandardCharsets.UTF_8));
-        }
-    }
-    @GetMapping(value="/",produces="text/html;charset=UTF-8")
-    public ResponseEntity<byte[]> index(HttpServletRequest request) throws Exception {
-        try(var input=request.getServletContext().getResourceAsStream("/index.html")) {
-            return ResponseEntity.ok().contentType(MediaType.parseMediaType("text/html;charset=UTF-8")).body(input.readAllBytes());
         }
     }
     @GetMapping(value="/client-config.js",produces="application/javascript")

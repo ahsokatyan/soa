@@ -34,6 +34,15 @@ public class WorkerRepository {
             return null;
         });
     }
+    void checkDatabase() {
+        db(connection -> {
+            try (var statement = connection.createStatement()) {
+                statement.executeQuery("SELECT 1 FROM workers WHERE 1=0").close();
+            }
+            return null;
+        });
+    }
+
     private Connection connect() throws SQLException { return database.open(); }
     @FunctionalInterface private interface Work<T> { T run(Connection connection) throws SQLException; }
     private <T> T db(Work<T> work) {

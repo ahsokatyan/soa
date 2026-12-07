@@ -2,7 +2,9 @@ package ru.itmo.soa.hr;
 import jakarta.servlet.*;
 import jakarta.servlet.http.*;
 import java.io.IOException;
+import org.springframework.stereotype.Component;
 import ru.itmo.soa.common.*;
+@Component
 public class HttpsFilter implements Filter {
     public void doFilter(ServletRequest request,ServletResponse response,FilterChain chain) throws IOException,ServletException {
         var http=(HttpServletRequest) request; var output=(HttpServletResponse) response;

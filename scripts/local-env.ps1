@@ -14,6 +14,9 @@ Remove-Item Env:SOA_JDBC_PASSWORD_FILE -ErrorAction SilentlyContinue
 $env:SOA_CLIENT_ORIGINS = "https://localhost:$($settings.ClientPort)"
 $env:SOA_WORKER_URL = "https://localhost:$($settings.WorkerPort)/workers/api"
 $env:SOA_PUBLIC_WORKER_URL = $env:SOA_WORKER_URL
+$env:SOA_CONSUL_URL = "http://127.0.0.1:$($settings.ConsulPort)"
+$env:SOA_KEYSTORE = ([uri](Join-Path $runtimeDir 'certs/servers.p12')).AbsoluteUri
+$env:SERVER_PORT = [string]$settings.ClientPort
 $env:SOA_TRUSTSTORE = "$runtimeDir/certs/truststore.p12"
 $env:SOA_STORE_PASSWORD = $settings.StorePassword
 $env:SOA_ORGANIZATIONS = '10,20,30'

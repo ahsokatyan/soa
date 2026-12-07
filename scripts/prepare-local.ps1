@@ -1,17 +1,18 @@
-param([int]$WorkerPort = 8443, [int]$ClientPort = 8444)
+param([int]$WorkerPort = 8443, [int]$ClientPort = 8444, [int]$ConsulPort = 8500)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $runtimeDir = Join-Path $projectRoot '.runtime'
 $payaraDir = Join-Path $runtimeDir 'payara6'
-$tomcatDir = Join-Path $runtimeDir 'apache-tomcat-10.1.61'
-$tomcatBase = Join-Path $runtimeDir 'tomcat-base'
-if (-not (Test-Path "$payaraDir/glassfish/domains/domain1/config/domain.xml") -or -not (Test-Path "$tomcatDir/bin/bootstrap.jar")) { throw 'Run scripts/bootstrap.ps1 first.' }
+$consulExe = Join-Path $runtimeDir 'consul-2.1.1/consul.exe'
+if (-not (Test-Path "$payaraDir/glassfish/domains/domain1/config/domain.xml") -or -not (Test-Path $consulExe)) { throw 'Run scripts/bootstrap.ps1 first.' }
 $certDir = Join-Path $runtimeDir 'certs'
 $configDir = Join-Path $runtimeDir 'config'
 New-Item -ItemType Directory -Force -Path $certDir,$configDir,(Join-Path $runtimeDir 'data'),(Join-Path $runtimeDir 'logs') | Out-Null
-foreach ($directory in @('conf','webapps','logs','temp','work')) { New-Item -ItemType Directory -Force -Path (Join-Path $tomcatBase $directory) | Out-Null }
-if (-not (Test-Path "$tomcatBase/conf/catalina.properties")) { Copy-Item -Path "$tomcatDir/conf/*" -Destination "$tomcatBase/conf" -Recurse }
 $storePassword = 'local-lab-password'
+$configFile = Join-Path $configDir 'local.json'
+if (Test-Path -LiteralPath $configFile) {
+    $storePassword = (Get-Content -Raw -LiteralPath $configFile | ConvertFrom-Json).StorePassword
+}
 $keytool = (Get-Command keytool.exe).Source
 function Invoke-Keytool([string[]]$Arguments) { & $keytool @Arguments; if ($LASTEXITCODE -ne 0) { throw 'keytool failed' } }
 $serverStore = Join-Path $certDir 'servers.p12'
@@ -42,23 +43,23 @@ foreach ($listener in $serverConfig.'network-config'.'network-listeners'.'networ
 foreach ($protocol in $serverConfig.'network-config'.protocols.protocol) {
     if ($protocol.name -eq 'http-listener-2') { $protocol.ssl.SetAttribute('cert-nickname','lab'); $protocol.ssl.SetAttribute('tls-enabled','true') }
 }
+$monitoring = $serverConfig.SelectSingleNode('monitoring-service')
+if (-not $monitoring) { $monitoring = $serverConfig.AppendChild($domain.CreateElement('monitoring-service')) }
+$modules = $monitoring.SelectSingleNode('module-monitoring-levels')
+if (-not $modules) { $modules = $monitoring.AppendChild($domain.CreateElement('module-monitoring-levels')) }
+$modules.SetAttribute('ejb-container', 'HIGH')
 $xmlSettings = New-Object System.Xml.XmlWriterSettings
 $xmlSettings.Encoding = New-Object System.Text.UTF8Encoding($false)
 $xmlSettings.Indent = $true
 $xmlWriter = [System.Xml.XmlWriter]::Create("$domainDir/config/domain.xml",$xmlSettings)
 try { $domain.Save($xmlWriter) } finally { $xmlWriter.Dispose() }
-$serverXml = @"
-<?xml version="1.0" encoding="UTF-8"?>
-<Server port="-1" shutdown="SHUTDOWN">
-  <Service name="Catalina">
-    <Connector port="$ClientPort" address="127.0.0.1" protocol="org.apache.coyote.http11.Http11NioProtocol" SSLEnabled="true" scheme="https" secure="true" maxThreads="60">
-      <SSLHostConfig protocols="TLSv1.2,+TLSv1.3"><Certificate certificateKeystoreFile="$($serverStore.Replace('\','/'))" certificateKeystorePassword="$storePassword" certificateKeystoreType="PKCS12" certificateKeyAlias="lab" type="RSA"/></SSLHostConfig>
-    </Connector>
-    <Engine name="Catalina" defaultHost="localhost"><Host name="localhost" appBase="webapps" unpackWARs="true" autoDeploy="true"/></Engine>
-  </Service>
-</Server>
-"@
-[IO.File]::WriteAllText((Join-Path $tomcatBase 'conf/server.xml'),$serverXml,[Text.UTF8Encoding]::new($false))
-$settings = @{ WorkerPort=$WorkerPort; ClientPort=$ClientPort; PayaraDir=$payaraDir; TomcatDir=$tomcatDir; TomcatBase=$tomcatBase; StorePassword=$storePassword }
-[IO.File]::WriteAllText((Join-Path $configDir 'local.json'),($settings | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
-Write-Host "Local HTTPS configured: Worker $WorkerPort, client/HR $ClientPort"
+$settings = @{
+    WorkerPort = $WorkerPort
+    ClientPort = $ClientPort
+    ConsulPort = $ConsulPort
+    PayaraDir = $payaraDir
+    ConsulExe = $consulExe
+    StorePassword = $storePassword
+}
+[IO.File]::WriteAllText($configFile,($settings | ConvertTo-Json),[Text.UTF8Encoding]::new($false))
+Write-Host "Local configuration ready. Worker HTTPS $WorkerPort, HR HTTPS $ClientPort, Consul $ConsulPort."

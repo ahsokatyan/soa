@@ -2,6 +2,7 @@ package ru.itmo.soa.hr;
 
 import org.springframework.stereotype.Component;
 import javax.net.ssl.*;
+import java.io.IOException;
 import java.net.URI;
 import java.net.http.*;
 import java.nio.file.*;
@@ -15,10 +16,16 @@ import ru.itmo.soa.common.Models.*;
 @Component
 public class WorkerClient {
     private final HttpClient client;
-    private final String base,token;
+    private final URI configuredWorker;
+    private final String token, workerService;
+    private final ConsulClient consul;
     public WorkerClient() {
-        base=Settings.get("WORKER_URL","https://localhost:8443/workers/api").replaceAll("/+$","");
-        if(!"https".equalsIgnoreCase(URI.create(base).getScheme())) throw new IllegalStateException("Worker URL must use HTTPS");
+        String agent = Settings.get("CONSUL_URL", "");
+        consul = agent.isBlank() ? null : new ConsulClient(agent);
+        workerService = Settings.get("WORKER_SERVICE_NAME", "worker-service");
+        configuredWorker = URI.create(Settings.get("WORKER_URL","https://localhost:8443/workers/api").replaceAll("/+$",""));
+        if(!"https".equalsIgnoreCase(configuredWorker.getScheme()) || configuredWorker.getHost() == null)
+            throw new IllegalStateException("Worker URL must use HTTPS");
         token=Settings.get("INTERNAL_TOKEN","");
         if(token.isBlank()) throw new IllegalStateException("SOA_INTERNAL_TOKEN is required");
         try {
@@ -34,18 +41,17 @@ public class WorkerClient {
         if(!path.matches("/workers(?:/[^/;.%\\\\]+|/salary/(?:sum|count-less-than|unique))?"))
             throw ApiException.missing("Ресурс не найден");
         try {
-            var request=HttpRequest.newBuilder(URI.create(base + path + (query == null ? "" : "?" + query)))
+            var request=HttpRequest.newBuilder(URI.create(workerBase() + path + (query == null ? "" : "?" + query)))
                 .timeout(Duration.ofSeconds(12));
             headers.forEach(request::header);
             return client.send(request.method(method,body.length == 0 ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(body)).build(),HttpResponse.BodyHandlers.ofByteArray());
         } catch(InterruptedException e) { Thread.currentThread().interrupt(); throw upstream(); }
-        catch(java.io.IOException e) { Logger.getLogger(WorkerClient.class.getName()).log(Level.WARNING,"Worker proxy unavailable",e); throw upstream(); }
+        catch(IOException e) { Logger.getLogger(WorkerClient.class.getName()).log(Level.WARNING,"Worker proxy unavailable",e); throw upstream(); }
     }
 
-    public String publicLocation(String location,String contextPath) {
-        URI target=URI.create(location), resolved=URI.create(base + "/").resolve(target);
-        URI upstream=URI.create(base);
-        String prefix=upstream.getPath() + "/workers/";
+    public String publicLocation(String location, String contextPath, URI upstream) {
+        URI resolved=upstream.resolve(location);
+        String prefix=upstream.getPath() + "/";
         if(!java.util.Objects.equals(upstream.getScheme(),resolved.getScheme())
             || !java.util.Objects.equals(upstream.getRawAuthority(),resolved.getRawAuthority())
             || !resolved.getPath().startsWith(prefix)) throw upstream();
@@ -54,7 +60,7 @@ public class WorkerClient {
     }
     public <T> T post(String path,Class<T> type,String root) {
         try {
-            var request=HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(8)).header("Accept","application/xml")
+            var request=HttpRequest.newBuilder(URI.create(workerBase() + path)).timeout(Duration.ofSeconds(8)).header("Accept","application/xml")
                 .header("X-Internal-Token",token).POST(HttpRequest.BodyPublishers.noBody()).build();
             var response=client.send(request,HttpResponse.BodyHandlers.ofByteArray());
             String contentType=response.headers().firstValue("Content-Type").orElse("");
@@ -66,8 +72,13 @@ public class WorkerClient {
             }
             throw upstream();
         } catch(InterruptedException e) { Thread.currentThread().interrupt(); throw upstream(); }
-        catch(java.io.IOException e) { Logger.getLogger(WorkerClient.class.getName()).log(Level.WARNING,"Worker service unavailable",e); throw upstream(); }
+        catch(IOException e) { Logger.getLogger(WorkerClient.class.getName()).log(Level.WARNING,"Worker service unavailable",e); throw upstream(); }
         catch(ApiException e) { if(e.code.equals("MALFORMED_XML")) throw upstream(); throw e; }
     }
+
+    private URI workerBase() throws IOException, InterruptedException {
+        return consul == null ? configuredWorker : consul.discover(workerService).orElseThrow(this::upstream);
+    }
+
     private ApiException upstream() { return new ApiException(502,"WORKER_SERVICE_UNAVAILABLE","Worker-сервис недоступен или вернул некорректный ответ"); }
 }
