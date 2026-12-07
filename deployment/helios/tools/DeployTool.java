@@ -22,6 +22,9 @@ public final class DeployTool {
     private static Path root;
     private static final String DOMAIN="runtime/payara-domains/soa";
     private static int workerPort,clientPort,adminPort,offset;
+    private static int redirectPort,hr1Port,hr2Port,consulPort;
+    private static final String PUBLIC_HOST=System.getenv().getOrDefault("PUBLIC_HOST","localhost");
+    private static final String PUBLIC_BIND=System.getenv().getOrDefault("PUBLIC_BIND","127.0.0.1");
     private static final List<String> created=new ArrayList<>();
     private static HttpClient client;
     public static void main(String[] args) throws Exception {
@@ -29,8 +32,13 @@ public final class DeployTool {
         root=Path.of(args[1]).toAbsolutePath().normalize();
         if(!Files.isRegularFile(root.resolve("config/helios.conf"))) throw new IllegalArgumentException("Not an SOA installation: " + root);
         if(Runtime.version().feature() < 17) throw new IllegalStateException("Java 17 or newer is required");
-        if(args.length >= 4) { workerPort=port(args[2]); clientPort=port(args[3]); }
+        if(args.length >= 4) {
+            workerPort=port(args[2]); clientPort=port(args[3]);
+            redirectPort=configuredPort("REDIRECT_PORT",clientPort-1);
+            hr1Port=configuredPort("HR1_PORT",clientPort+1); hr2Port=configuredPort("HR2_PORT",clientPort+2);
+        }
         if(args.length >= 6) { adminPort=port(args[4]); offset=Integer.parseInt(args[5]); }
+        consulPort=configuredPort("CONSUL_PORT",8500+offset);
         switch(args[0]) {
             case "verify" -> verify();
             case "db-password" -> databasePassword();
@@ -38,15 +46,33 @@ public final class DeployTool {
             case "configure" -> configure();
             case "ports" -> checkPorts();
             case "prepare-deploy" -> prepareDeploy();
-            case "stop-tomcat" -> stopTomcat();
-            case "wait-worker" -> waitFor(workerBase()+"/workers","workerPage");
-            case "wait-client" -> waitFor(clientBase()+"/client-config.js",null);
-            case "status" -> { request("GET",workerBase()+"/workers",null,200,"workerPage"); request("GET",clientBase()+"/client-config.js",null,200,null); System.out.println("Both HTTPS applications respond; certificate and hostname verification passed."); }
+            case "stop-process" -> stopProcess(args[2]);
+            case "wait-consul" -> waitForConsul();
+            case "wait-worker" -> waitFor(workerBase()+"/workers?size=1","workerPage");
+            case "wait-hr" -> {
+                String instance=args[4];
+                String actual=waitFor(https(hrPort(instance))+"/healthz",null).trim();
+                if(!actual.equals(instance)) throw new IOException("Unexpected HR instance: "+actual);
+            }
+            case "wait-client" -> waitFor(clientBase()+"/api/workers?size=1","workerPage");
+            case "balance" -> checkBalance(args.length == 5 ? Set.of(args[4]) : Set.of("hr-1","hr-2"));
+            case "status" -> status();
             case "smoke" -> smoke();
             default -> throw new IllegalArgumentException("Unknown command: " + args[0]);
         }
     }
     private static int port(String value) { int result=Integer.parseInt(value); if(result < 1024 || result > 65535) throw new IllegalArgumentException("Use a port between 1024 and 65535"); return result; }
+    private static int configuredPort(String name,int fallback) {
+        return port(System.getenv().getOrDefault(name,Integer.toString(fallback)));
+    }
+
+    private static int hrPort(String instance) {
+        return switch(instance) {
+            case "hr-1" -> hr1Port;
+            case "hr-2" -> hr2Port;
+            default -> throw new IllegalArgumentException("Unknown HR instance: " + instance);
+        };
+    }
     private static void databasePassword() throws Exception {
         Console console=System.console();
         if(console == null) throw new IllegalStateException("Run sh bin/db-password.sh in an interactive SSH terminal (ssh -t if needed); password input is never echoed");
@@ -90,14 +116,18 @@ public final class DeployTool {
     }
     private static void checkPorts() throws Exception {
         var sockets=new ArrayList<ServerSocket>();
-        // Active application/admin ports plus Payara's shifted IIOP/OSGi ports.
-        int[] values={workerPort,clientPort,adminPort,3700+offset,3820+offset,3920+offset,6666+offset};
+        if (!Set.of("127.0.0.1","0.0.0.0").contains(PUBLIC_BIND)) throw new IllegalArgumentException("PUBLIC_BIND must be 127.0.0.1 or 0.0.0.0");
+        int[] values={workerPort,clientPort,redirectPort,hr1Port,hr2Port,adminPort,consulPort,8300+offset,8301+offset,
+            3700+offset,3820+offset,3920+offset,6666+offset};
         var unique=new HashSet<Integer>();
         try {
             for(int value:values) {
                 port(Integer.toString(value)); if(!unique.add(value)) throw new IOException("Duplicate configured port: " + value);
-                var socket=new ServerSocket(); sockets.add(socket); socket.setReuseAddress(false);
-                try { socket.bind(new InetSocketAddress("127.0.0.1",value)); }
+                var socket=new ServerSocket(); sockets.add(socket);
+                // Allow a restart while closed connections are still in TCP TIME_WAIT.
+                socket.setReuseAddress(true);
+                String address = value == workerPort || value == clientPort || value == redirectPort ? PUBLIC_BIND : "127.0.0.1";
+                try { socket.bind(new InetSocketAddress(address,value)); }
                 catch(IOException e) { throw new IOException("Cannot bind local port " + value + ". Stop an existing instance or change config/helios.conf.",e); }
             }
         } finally { for(var socket:sockets) socket.close(); }
@@ -105,28 +135,49 @@ public final class DeployTool {
     }
     private static void configure() throws Exception {
         checkPorts();
-        for(String folder:List.of("runtime/certs","runtime/secrets","runtime/data","runtime/logs","runtime/admin-home","runtime/tomcat/conf","runtime/tomcat/webapps","runtime/tomcat/temp","runtime/tomcat/work","runtime/tomcat/logs")) Files.createDirectories(path(folder));
+        if (!PUBLIC_HOST.matches("[A-Za-z0-9][A-Za-z0-9.-]*")) throw new IllegalArgumentException("Invalid PUBLIC_HOST");
+        for(String folder:List.of("runtime/certs","runtime/secrets","runtime/logs","runtime/admin-home","runtime/consul.d","runtime/consul-data")) Files.createDirectories(path(folder));
         copyTree(path("servers/payara6/glassfish/domains/domain1"),path(DOMAIN));
-        copyTree(path("servers/apache-tomcat-10.1.61/conf"),path("runtime/tomcat/conf"));
         secret("runtime/secrets/internal-token"); String password=secret("runtime/secrets/store-password");
         if(!Files.exists(path("runtime/certs/servers.p12"))) {
-            keytool("-genkeypair","-alias","soa","-keyalg","RSA","-keysize","2048","-validity","3650","-dname","CN=localhost,OU=SOA Lab2,O=ITMO","-ext","SAN=dns:localhost,ip:127.0.0.1,dns:helios.cs.ifmo.ru,dns:se.ifmo.ru","-storetype","PKCS12","-keystore",path("runtime/certs/servers.p12").toString(),"-storepass",password,"-keypass",password,"-noprompt");
+            keytool(password,"-genkeypair","-alias","soa","-keyalg","RSA","-keysize","2048","-validity","3650","-dname","CN=localhost,OU=SOA Lab3,O=ITMO","-ext","SAN=dns:localhost,ip:127.0.0.1,dns:helios,dns:helios.cs.ifmo.ru,dns:helios.se.ifmo.ru,dns:se.ifmo.ru","-storetype","PKCS12","-keystore",path("runtime/certs/servers.p12").toString(),"-storepass:env","SOA_KEYTOOL_PASSWORD","-keypass:env","SOA_KEYTOOL_PASSWORD","-noprompt");
         }
-        keytool("-exportcert","-rfc","-alias","soa","-keystore",path("runtime/certs/servers.p12").toString(),"-storepass",password,"-file",path("runtime/certs/localhost.crt").toString());
-        if(!Files.exists(path("runtime/certs/truststore.p12"))) keytool("-importcert","-noprompt","-alias","soa","-file",path("runtime/certs/localhost.crt").toString(),"-keystore",path("runtime/certs/truststore.p12").toString(),"-storetype","PKCS12","-storepass",password);
-        keytool("-importkeystore","-noprompt","-srckeystore",path("runtime/certs/servers.p12").toString(),"-srcstoretype","PKCS12","-srcstorepass",password,"-srcalias","soa","-destkeystore",path(DOMAIN+"/config/keystore.p12").toString(),"-deststorepass","changeit","-destkeypass","changeit","-destalias","soa");
+        keytool(password,"-exportcert","-rfc","-alias","soa","-keystore",path("runtime/certs/servers.p12").toString(),"-storepass:env","SOA_KEYTOOL_PASSWORD","-file",path("runtime/certs/localhost.crt").toString());
+        if(!Files.exists(path("runtime/certs/truststore.p12"))) keytool(password,"-importcert","-noprompt","-alias","soa","-file",path("runtime/certs/localhost.crt").toString(),"-keystore",path("runtime/certs/truststore.p12").toString(),"-storetype","PKCS12","-storepass:env","SOA_KEYTOOL_PASSWORD");
+        keytool(password,"-importkeystore","-noprompt","-srckeystore",path("runtime/certs/servers.p12").toString(),"-srcstoretype","PKCS12","-srcstorepass:env","SOA_KEYTOOL_PASSWORD","-srcalias","soa","-destkeystore",path(DOMAIN+"/config/keystore.p12").toString(),"-deststorepass","changeit","-destkeypass","changeit","-destalias","soa");
         configureDomain();
-        var doc=newDocument(); var server=doc.createElement("Server"); server.setAttribute("port","-1"); doc.appendChild(server);
-        var service=append(server,"Service","name","Catalina");
-        var connector=append(service,"Connector","port",Integer.toString(clientPort),"address","127.0.0.1","protocol","org.apache.coyote.http11.Http11NioProtocol","SSLEnabled","true","scheme","https","secure","true","maxThreads","40","maxConnections","200");
-        var ssl=append(connector,"SSLHostConfig","protocols","TLSv1.2,+TLSv1.3");
-        append(ssl,"Certificate","certificateKeystoreFile",path("runtime/certs/servers.p12").toString(),"certificateKeystorePassword",password,"certificateKeystoreType","PKCS12","certificateKeyAlias","soa","type","RSA");
-        var engine=append(service,"Engine","name","Catalina","defaultHost","localhost");
-        append(engine,"Host","name","localhost","appBase","webapps","unpackWARs","true","autoDeploy","false");
-        save(doc,path("runtime/tomcat/conf/server.xml"));
-        System.out.println("Configured Payara domain soa and Tomcat base for Java " + Runtime.version().feature());
-        System.out.println("Application HTTPS ports: " + workerPort + ", " + clientPort + "; loopback admin: " + adminPort);
-        System.out.println("Database is external PostgreSQL, configured via SOA_JDBC_*; no local H2 fallback.");
+        configureProxy();
+        configureConsul();
+        System.out.printf("HTTPS Worker %d, HAProxy %d (HTTP redirect %d), HR %d/%d and Consul %d.%n",
+            workerPort,clientPort,redirectPort,hr1Port,hr2Port,consulPort);
+    }
+
+    private static void configureProxy() throws IOException {
+        String config=Files.readString(path("config/haproxy.cfg"));
+        for (var entry : Map.of("PUBLIC_BIND",PUBLIC_BIND,"PUBLIC_HOST",PUBLIC_HOST,"CLIENT_PORT",Integer.toString(clientPort),
+            "REDIRECT_PORT",Integer.toString(redirectPort),"HR1_PORT",Integer.toString(hr1Port),"HR2_PORT",Integer.toString(hr2Port)).entrySet()) {
+            config=config.replace("@"+entry.getKey()+"@",entry.getValue());
+        }
+        Files.writeString(path("runtime/haproxy.cfg"),config);
+    }
+
+    private static void configureConsul() throws IOException {
+        Files.writeString(path("runtime/consul.d/agent.hcl"),"""
+            server = true
+            bootstrap_expect = 1
+            bind_addr = "127.0.0.1"
+            client_addr = "127.0.0.1"
+            data_dir = "runtime/consul-data"
+            ports {
+              http = %d
+              server = %d
+              serf_lan = %d
+              serf_wan = -1
+              dns = -1
+              grpc = -1
+              grpc_tls = -1
+            }
+            """.formatted(consulPort,8300+offset,8301+offset));
     }
     private static void configureDomain() throws Exception {
         Path file=path(DOMAIN+"/config/domain.xml"); var doc=read(file); var config=element(doc,"/domain/configs/config[@name='server-config']");
@@ -136,11 +187,18 @@ public final class DeployTool {
             listener.setAttribute("address","127.0.0.1");
             switch(listener.getAttribute("name")) {
                 case "http-listener-1" -> { listener.setAttribute("enabled","false"); listener.setAttribute("port",Integer.toString(8080+offset)); }
-                case "http-listener-2" -> { listener.setAttribute("port",Integer.toString(workerPort)); listener.setAttribute("enabled","true"); }
+                case "http-listener-2" -> { listener.setAttribute("address",PUBLIC_BIND); listener.setAttribute("port",Integer.toString(workerPort)); listener.setAttribute("enabled","true"); }
                 case "admin-listener" -> listener.setAttribute("port",Integer.toString(adminPort));
             }
         }
-        element(config,"./network-config/protocols/protocol[@name='http-listener-2']/ssl").setAttribute("cert-nickname","soa");
+        var ssl=element(config,"./network-config/protocols/protocol[@name='http-listener-2']/ssl");
+        ssl.setAttribute("cert-nickname","soa");
+        ssl.setAttribute("tls-enabled","true");
+        Element monitoring=child(config,"monitoring-service");
+        if(monitoring == null) monitoring=append(config,"monitoring-service");
+        Element levels=child(monitoring,"module-monitoring-levels");
+        if(levels == null) levels=append(monitoring,"module-monitoring-levels");
+        levels.setAttribute("ejb-container","HIGH");
         var iiop=elements(config,"./iiop-service/iiop-listener"); int[] original={3700,3820,3920};
         for(int i=0;i<iiop.size();i++) { iiop.get(i).setAttribute("address","127.0.0.1"); iiop.get(i).setAttribute("port",Integer.toString(original[i]+offset)); }
         for(var jmx:elements(config,"./admin-service/jmx-connector")) { jmx.setAttribute("address","127.0.0.1"); jmx.setAttribute("port",Integer.toString(8686+offset)); jmx.setAttribute("enabled","false"); }
@@ -169,10 +227,12 @@ public final class DeployTool {
         try { Files.setPosixFilePermissions(target,java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")); } catch(UnsupportedOperationException ignored) {}
         return Files.readString(target).trim();
     }
-    private static void keytool(String... args) throws Exception {
+    private static void keytool(String password,String... args) throws Exception {
         var command=new ArrayList<String>(); String binary=System.getProperty("os.name").startsWith("Windows") ? "keytool.exe" : "keytool";
         command.add(Path.of(System.getProperty("java.home"),"bin",binary).toString()); command.addAll(List.of(args));
-        var process=new ProcessBuilder(command).inheritIO().start(); if(process.waitFor() != 0) throw new IOException("keytool failed");
+        var launch=new ProcessBuilder(command).inheritIO();
+        launch.environment().put("SOA_KEYTOOL_PASSWORD",password);
+        if(launch.start().waitFor() != 0) throw new IOException("keytool failed");
     }
     private static void copyTree(Path source,Path target) throws Exception {
         if(!Files.isDirectory(source)) throw new IOException("Missing server distribution: " + source);
@@ -188,30 +248,47 @@ public final class DeployTool {
             System.out.println("Previous generated deployment saved to " + backup);
         }
     }
-    private static void stopTomcat() throws Exception {
-        Path file=path("runtime/tomcat.pid"); if(!Files.exists(file)) { System.out.println("No Tomcat PID recorded."); return; }
+    private static void stopProcess(String service) throws Exception {
+        String identity=switch(service) {
+            case "hr-1","hr-2" -> "apps/hr-service.jar";
+            case "haproxy" -> "runtime/haproxy.cfg";
+            case "consul" -> "runtime/consul.d";
+            default -> throw new IllegalArgumentException("Unknown service: " + service);
+        };
+        Path file=path("runtime/"+service+".pid");
+        if(!Files.exists(file)) return;
         long pid=Long.parseLong(Files.readString(file).trim()); var handle=ProcessHandle.of(pid);
-        if(handle.isEmpty() || !handle.get().isAlive()) { System.out.println("Tomcat is already stopped."); return; }
+        if(handle.isEmpty() || !handle.get().isAlive()) { Files.deleteIfExists(file); return; }
         String command=handle.get().info().commandLine().orElse("");
         if(command.isBlank()) {
             Process ps;
             if(System.getProperty("os.name").startsWith("Windows")) {
                 String script="[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-CimInstance Win32_Process -Filter 'ProcessId="+pid+"').CommandLine";
                 ps=new ProcessBuilder("powershell.exe","-NoProfile","-EncodedCommand",Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE))).start();
-            } else ps=new ProcessBuilder("ps","-p",Long.toString(pid),"-o","args=").start();
+            } else ps=new ProcessBuilder("ps","-ww","-p",Long.toString(pid),"-o","args=").start();
             command=new String(ps.getInputStream().readAllBytes(),StandardCharsets.UTF_8).trim();
-            if(ps.waitFor() != 0) throw new IOException("Cannot inspect recorded Tomcat PID " + pid);
+            if(ps.waitFor() != 0 && handle.get().isAlive()) throw new IOException("Cannot inspect recorded PID " + pid);
         }
-        if(!command.contains("org.apache.catalina.startup.Bootstrap") || !command.replace('\\','/').contains(path("runtime/tomcat").toString().replace('\\','/'))) throw new IOException("PID does not identify this installation's Tomcat; refusing to stop it");
-        handle.get().destroy(); handle.get().onExit().get(30,TimeUnit.SECONDS); System.out.println("Tomcat stopped.");
+        if(handle.get().isAlive()) {
+            if(!command.replace('\\','/').contains(path(identity).toString().replace('\\','/'))
+                || (service.startsWith("hr-") && !command.contains("-Dsoa.hr.instance="+service))) {
+                throw new IOException("PID "+pid+" does not identify this installation's "+service);
+            }
+            if(!handle.get().destroy() && handle.get().isAlive()) throw new IOException("Cannot stop "+service+" ("+pid+")");
+            handle.get().onExit().get(30,TimeUnit.SECONDS);
+            System.out.println("Stopped "+service);
+        }
+        Files.deleteIfExists(file);
     }
     private static String workerBase() { return "https://localhost:"+workerPort+"/workers/api"; }
-    private static String clientBase() { return "https://localhost:"+clientPort; }
+    private static String https(int port) { return "https://localhost:"+port; }
+    private static String clientBase() { return https(clientPort); }
     private static HttpClient client() throws Exception {
         if(client == null) {
             var store=KeyStore.getInstance("PKCS12"); try(var input=Files.newInputStream(path("runtime/certs/truststore.p12"))) { store.load(input,Files.readString(path("runtime/secrets/store-password")).trim().toCharArray()); }
-            var trust=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()); trust.init(store); var ssl=SSLContext.getInstance("TLS"); ssl.init(null,trust.getTrustManagers(),null);
-            client=HttpClient.newBuilder().sslContext(ssl).connectTimeout(Duration.ofSeconds(2)).build();
+            var trust=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()); trust.init(store);
+            var tls=SSLContext.getInstance("TLS"); tls.init(null,trust.getTrustManagers(),null);
+            client=HttpClient.newBuilder().sslContext(tls).connectTimeout(Duration.ofSeconds(2)).build();
         } return client;
     }
     private static String request(String method,String url,String body,int status,String rootName) throws Exception {
@@ -222,10 +299,78 @@ public final class DeployTool {
         if(rootName != null && !read(result.body()).getDocumentElement().getTagName().equals(rootName)) throw new IOException("Unexpected XML root for "+url);
         return result.body();
     }
-    private static void waitFor(String url,String rootName) throws Exception {
+    private static String waitFor(String url,String rootName) throws Exception {
         Exception last=null;
-        for(int i=0;i<60;i++) { try { request("GET",url,null,200,rootName); System.out.println("Ready: "+url); return; } catch(Exception error) { last=error; Thread.sleep(500); } }
+        for(int i=0;i<60;i++) {
+            try {
+                String body=request("GET",url,null,200,rootName);
+                System.out.println("Ready: "+url);
+                return body;
+            } catch(Exception error) { last=error; Thread.sleep(500); }
+        }
         throw new IOException("Application did not become ready: "+url,last);
+    }
+    private static void waitForConsul() throws Exception {
+        URI url=URI.create("http://127.0.0.1:"+consulPort+"/v1/status/leader");
+        var client=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(1)).build();
+        var request=HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(2)).build();
+        for(int i=0;i<60;i++) {
+            try {
+                var response=client.send(request,HttpResponse.BodyHandlers.ofString());
+                if(response.statusCode() == 200 && !response.body().trim().equals("\"\"")) {
+                    System.out.println("Ready: Consul on "+consulPort);
+                    return;
+                }
+            } catch(IOException ignored) {}
+            Thread.sleep(500);
+        }
+        throw new IOException("Consul did not elect a leader: "+url);
+    }
+
+    private static String newConnectionHealth() throws Exception {
+        // HAProxy balances TLS connections, so each probe must close its connection.
+        var probe=HttpRequest.newBuilder(URI.create(clientBase()+"/healthz"))
+            .version(HttpClient.Version.HTTP_1_1)
+            .header("Connection","close")
+            .timeout(Duration.ofSeconds(2))
+            .build();
+        var result=client().send(probe,HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if(result.statusCode() != 200) throw new IOException("Gateway health check returned HTTP "+result.statusCode());
+        return result.body().trim();
+    }
+
+    private static void checkBalance(Set<String> expected) throws Exception {
+        for(String instance:expected) {
+            String actual=request("GET",https(hrPort(instance))+"/healthz",null,200,null);
+            if(!actual.trim().equals(instance)) throw new IOException("Unexpected HR instance on its configured port: "+actual);
+        }
+        Set<String> seen=new LinkedHashSet<>();
+        Exception last=null;
+        for(int attempt=0;attempt<12;attempt++) {
+            seen.clear();
+            try {
+                for(int i=0;i<4;i++) seen.add(newConnectionHealth());
+                if(seen.equals(expected)) {
+                    System.out.println("PASS: HAProxy routed HTTPS connections to "+seen);
+                    return;
+                }
+            } catch(IOException e) { last=e; }
+            Thread.sleep(500);
+        }
+        throw new IOException("Expected HR instances "+expected+" via HAProxy, saw "+seen,last);
+    }
+
+    private static void status() throws Exception {
+        request("GET",workerBase()+"/workers?size=1",null,200,"workerPage");
+        request("GET",clientBase()+"/api/workers?size=1",null,200,"workerPage");
+        var redirect=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+redirectPort+"/docs/index.html?check=1"))
+            .timeout(Duration.ofSeconds(3)).build();
+        var response=client().send(redirect,HttpResponse.BodyHandlers.discarding());
+        String expected="https://"+PUBLIC_HOST+":"+clientPort+"/docs/index.html?check=1";
+        if(response.statusCode() != 308 || !response.headers().firstValue("Location").orElse("").equals(expected)) {
+            throw new IOException("Unexpected HTTP redirect on port "+redirectPort);
+        }
+        System.out.println("PASS: HTTPS Worker and HR API; HTTP redirects to "+expected);
     }
     private static void smoke() throws Exception {
         int passed=0;
@@ -249,7 +394,6 @@ public final class DeployTool {
             if(!spec.contains("url: /api") || spec.contains("url: https://")) throw new IOException("Swagger must use the same-origin /api gateway");
             request("GET",clientBase()+"/api/workers?page=1&size=2",null,200,"workerPage");
             System.out.println("PASS: "+passed+"/10 public operations; XML errors 404/422; Swagger deployment URLs; TLS trust and hostnames verified.");
-            System.out.println("Known page int32 limit remains unchanged by agreement.");
         } finally {
             for(String id:List.copyOf(created)) try { request("DELETE",workerBase()+"/workers/"+id,null,204,null); } catch(Exception error) { System.err.println("Could not clean test worker "+id+": "+error.getMessage()); }
         }
@@ -257,7 +401,6 @@ public final class DeployTool {
     private static DocumentBuilder builder() throws Exception {
         var factory=DocumentBuilderFactory.newInstance(); factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl",true); factory.setFeature("http://xml.org/sax/features/external-general-entities",false); factory.setFeature("http://xml.org/sax/features/external-parameter-entities",false); return factory.newDocumentBuilder();
     }
-    private static Document newDocument() throws Exception { return builder().newDocument(); }
     private static Document read(Path file) throws Exception { return builder().parse(file.toFile()); }
     private static Document read(String xml) throws Exception { return builder().parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8))); }
     private static List<Element> elements(Node parent,String expression) throws Exception {

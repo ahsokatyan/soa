@@ -20,21 +20,6 @@
 
 **Оба веб-сервиса и клиентское приложение должны сохранить полную совместимость с API, реализованными в рамках предыдущих лабораторных работ.**
 
-## Локальный запуск первой части
-
-Для стенда Windows нужны JDK 17 или 21 и PowerShell. Worker разворачивается в Payara как `workers.ear`, содержащий WAR и EJB JAR. Скрипт запуска поднимает локальный Consul и один экземпляр HR из `hr-service.jar`. Worker использует H2 из `.runtime/data`.
-
-```powershell
-.\scripts\bootstrap.ps1
-.\scripts\prepare-local.ps1
-.\scripts\start-local.ps1
-.\scripts\verify-local.ps1
-.\scripts\verify-resilience.ps1
-.\scripts\stop-local.ps1
-```
-
-Клиент открывается по адресу `https://localhost:8444/`, Swagger по `https://localhost:8444/docs/index.html`, Worker API по `https://localhost:8443/workers/api`. Для браузерной проверки при запущенном стенде выполни `npm ci` и `npm test` из `verification/ui`. Для проверок API и браузера нужна пустая локальная база.
-
 ## Вопросы к защите лабораторной работы №3
 
 1. Микросервисная архитектура. Особенности реализации. Сходства и отличия от "обычной" СОА.

@@ -1,21 +1,57 @@
 #!/bin/sh
 . "$(dirname "$0")/common.sh"
-if [ ! -f "$DOMAIN_DIR/config/domain.xml" ]; then
+if [ ! -f "$DOMAIN_DIR/config/domain.xml" ] || [ ! -f "$LAB_ROOT/runtime/haproxy.cfg" ]; then
     printf '%s\n' 'Run sh bin/setup.sh first.' >&2
     exit 1
 fi
+load_app_secrets
+case "$#:${1:-}" in
+    1:hr-1|1:hr-2)
+        hr_launch "$1"
+        if ! wait_hr "$1"; then tool stop-process "$LAB_ROOT" "$1"; exit 1; fi
+        exit 0
+        ;;
+    0:) ;;
+    *) printf '%s\n' 'Usage: sh bin/start.sh [hr-1|hr-2]' >&2; exit 2 ;;
+esac
+
 tool check-db "$LAB_ROOT"
 tool ports "$LAB_ROOT" "$WORKER_PORT" "$CLIENT_PORT" "$ADMIN_PORT" "$PORT_OFFSET"
 # Refresh the old generated deployment while the domain is stopped. Keep a
 # recoverable backup to avoid Windows JAR locks during local validation too.
 tool prepare-deploy "$LAB_ROOT"
+started=''
+payara_started=false
+consul_started=false
+cleanup() {
+    result=$?
+    if [ "$result" -ne 0 ]; then
+        for service in $started; do tool stop-process "$LAB_ROOT" "$service" || true; done
+        if "$payara_started"; then admin stop-domain --domaindir "$LAB_ROOT/runtime/payara-domains" soa || true; fi
+        if "$consul_started"; then tool stop-process "$LAB_ROOT" consul || true; fi
+    fi
+}
+trap cleanup 0
+trap 'exit 1' HUP INT TERM
+
+launch consul "$CONSUL_BIN" agent "-config-dir=$LAB_ROOT/runtime/consul.d"
+consul_started=true
+tool wait-consul "$LAB_ROOT" "$WORKER_PORT" "$CLIENT_PORT"
+payara_started=true
 admin start-domain --domaindir "$LAB_ROOT/runtime/payara-domains" soa
-admin deploy --force=true --name workers --contextroot workers "$LAB_ROOT/apps/workers.war"
+admin deploy --force=true --name workers "$LAB_ROOT/apps/workers.ear"
 tool wait-worker "$LAB_ROOT" "$WORKER_PORT" "$CLIENT_PORT"
-cp "$LAB_ROOT/apps/ROOT.war" "$TOMCAT_BASE/webapps/ROOT.war"
-nohup sh "$LAB_ROOT/bin/run-tomcat.sh" > "$LAB_ROOT/runtime/logs/tomcat.out.log" 2>&1 < /dev/null &
-printf '%s\n' "$!" > "$LAB_ROOT/runtime/tomcat.pid"
+
+hr_launch hr-1
+started="hr-1 $started"
+hr_launch hr-2
+started="hr-2 $started"
+wait_hr hr-1
+wait_hr hr-2
+launch haproxy "$HAPROXY_BIN" -db -f "$LAB_ROOT/runtime/haproxy.cfg"
+started="haproxy $started"
 tool wait-client "$LAB_ROOT" "$WORKER_PORT" "$CLIENT_PORT"
-printf 'Worker: https://localhost:%s/workers/api/workers\n' "$WORKER_PORT"
-printf 'Client: https://localhost:%s/\n' "$CLIENT_PORT"
-printf 'Swagger: https://localhost:%s/docs/index.html\n' "$CLIENT_PORT"
+tool balance "$LAB_ROOT" "$WORKER_PORT" "$CLIENT_PORT"
+printf 'Worker: %s/workers\n' "$SOA_PUBLIC_WORKER_URL"
+printf 'Client: https://%s:%s/\n' "$PUBLIC_HOST" "$CLIENT_PORT"
+printf 'Swagger: https://%s:%s/docs/index.html\n' "$PUBLIC_HOST" "$CLIENT_PORT"

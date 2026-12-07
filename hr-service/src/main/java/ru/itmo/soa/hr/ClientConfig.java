@@ -11,6 +11,11 @@ import ru.itmo.soa.common.Settings;
 
 @RestController
 public class ClientConfig {
+    @GetMapping(value="/healthz", produces=MediaType.TEXT_PLAIN_VALUE)
+    public ResponseEntity<String> health() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(Settings.get("HR_INSTANCE", "hr"));
+    }
+
     @GetMapping(value={"/docs/openapi.yaml","/docs/internal-api.yaml"},produces="application/yaml;charset=UTF-8")
     public ResponseEntity<byte[]> openapi(HttpServletRequest request) throws Exception {
         String file=request.getRequestURI().endsWith("/internal-api.yaml") ? "internal-api.yaml" : "openapi.yaml";
