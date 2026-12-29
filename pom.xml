@@ -4,6 +4,7 @@
   <groupId>ru.itmo.soa</groupId><artifactId>soa-lab2</artifactId><version>1.0.0</version><packaging>pom</packaging>
   <modules>
     <module>common</module>
+    <module>soap-contract</module>
     <module>worker-ejb</module>
     <module>worker-service</module>
     <module>worker-ear</module>
