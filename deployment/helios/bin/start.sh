@@ -1,6 +1,6 @@
 #!/bin/sh
 . "$(dirname "$0")/common.sh"
-if [ ! -f "$DOMAIN_DIR/config/domain.xml" ] || [ ! -f "$LAB_ROOT/runtime/haproxy.cfg" ]; then
+if [ ! -f "$DOMAIN_DIR/config/domain.xml" ] || [ ! -f "$LAB_ROOT/runtime/haproxy.cfg" ] || [ ! -d "$MULE_HOME/lib/boot" ]; then
     printf '%s\n' 'Run sh bin/setup.sh first.' >&2
     exit 1
 fi
@@ -34,13 +34,20 @@ cleanup() {
 trap cleanup 0
 trap 'exit 1' HUP INT TERM
 
-launch consul "$CONSUL_BIN" agent "-config-dir=$LAB_ROOT/runtime/consul.d"
+launch consul env GOMAXPROCS=2 "$CONSUL_BIN" agent "-config-dir=$LAB_ROOT/runtime/consul.d"
 consul_started=true
 tool wait-consul "$LAB_ROOT" "$WORKER_PORT" "$CLIENT_PORT"
 payara_started=true
 admin start-domain --domaindir "$LAB_ROOT/runtime/payara-domains" soa
 admin deploy --force=true --name workers "$LAB_ROOT/apps/workers.ear"
-tool wait-worker "$LAB_ROOT" "$WORKER_PORT" "$CLIENT_PORT"
+mkdir -p "$MULE_HOME/apps"
+install -m 600 "$LAB_ROOT/apps/mule-worker-bridge.jar" "$MULE_HOME/apps/mule-worker-bridge.jar"
+launch mule sh "$LAB_ROOT/bin/run-mule.sh"
+started="mule $started"
+if ! tool wait-worker "$LAB_ROOT" "$WORKER_PORT" "$CLIENT_PORT"; then
+    printf 'Worker or Mule ESB did not become ready. Mule log: %s/runtime/logs/mule.out.log\n' "$LAB_ROOT" >&2
+    exit 1
+fi
 
 hr_launch hr-1
 started="hr-1 $started"
@@ -53,5 +60,6 @@ started="haproxy $started"
 tool wait-client "$LAB_ROOT" "$WORKER_PORT" "$CLIENT_PORT"
 tool balance "$LAB_ROOT" "$WORKER_PORT" "$CLIENT_PORT"
 printf 'Worker: %s/workers\n' "$SOA_PUBLIC_WORKER_URL"
+printf 'Worker WSDL: https://%s:%s/workers/WorkerSoapService?wsdl\n' "$PUBLIC_HOST" "$WORKER_PORT"
 printf 'Client: https://%s:%s/\n' "$PUBLIC_HOST" "$CLIENT_PORT"
 printf 'Swagger: https://%s:%s/docs/index.html\n' "$PUBLIC_HOST" "$CLIENT_PORT"
