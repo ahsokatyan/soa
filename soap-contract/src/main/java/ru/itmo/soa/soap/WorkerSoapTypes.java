@@ -39,6 +39,16 @@ public final class WorkerSoapTypes {
             result.workers = source.workers.stream().map(SoapTypes.Worker::from).toList();
             return result;
         }
+
+        public Models.WorkerPage toDomain() {
+            var result = new Models.WorkerPage();
+            result.page = page;
+            result.size = size;
+            result.totalPages = totalPages;
+            result.totalElements = totalElements;
+            result.workers = workers == null ? List.of() : workers.stream().map(SoapTypes.Worker::toDomain).toList();
+            return result;
+        }
     }
 
     @XmlAccessorType(XmlAccessType.FIELD)
@@ -51,6 +61,10 @@ public final class WorkerSoapTypes {
             result.values = source.values;
             return result;
         }
+
+        public Models.SalaryList toDomain() {
+            return new Models.SalaryList(values == null ? List.of() : values);
+        }
     }
 
     public static Models.WorkerInput toInput(SoapTypes.WorkerInput source) {
@@ -58,22 +72,7 @@ public final class WorkerSoapTypes {
             throw ApiException.bad("Требуется элемент worker");
         }
         var result = new Models.WorkerInput();
-        result.name = source.name;
-        result.salary = source.salary;
-        result.startDate = source.startDate;
-        result.position = source.position;
-        result.status = source.status;
-        result.organizationId = source.organizationId;
-        if (source.coordinates != null) {
-            result.coordinates = new Models.Coordinates();
-            result.coordinates.x = source.coordinates.x;
-            result.coordinates.y = source.coordinates.y;
-        }
-        if (source.person != null) {
-            result.person = new Models.Person();
-            result.person.height = source.person.height;
-            result.person.eyeColor = source.person.eyeColor;
-        }
+        source.copyTo(result);
         return result;
     }
 }

@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Supplier;
 import ru.itmo.soa.common.ApiException;
+import ru.itmo.soa.common.Models.Violation;
 
 @WebFault(name = "ServiceFault", targetNamespace = SoapTypes.NAMESPACE)
 public class ServiceFault extends Exception {
@@ -21,6 +22,14 @@ public class ServiceFault extends Exception {
 
     public Detail getFaultInfo() {
         return faultInfo;
+    }
+
+    public ApiException toApiException() {
+        var violations = faultInfo.violations.stream()
+            .map(field -> new Violation(field.field, field.message))
+            .toList();
+        return new ApiException(faultInfo.status, faultInfo.code, faultInfo.message,
+            violations.isEmpty() ? null : violations);
     }
 
     public static <T> T call(Supplier<T> operation) throws ServiceFault {

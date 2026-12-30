@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:tls="http://www.mulesoft.org/schema/mule/tls"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+          http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+          http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+          http://www.mulesoft.org/schema/mule/tls http://www.mulesoft.org/schema/mule/tls/current/mule-tls.xsd">
+    <configuration-properties file="bridge.properties"/>
+
+    <http:listener-config name="workerBridge">
+        <http:listener-connection host="127.0.0.1" port="${worker.bridge.port}"/>
+    </http:listener-config>
+
+    <http:request-config name="workerSoap">
+        <http:request-connection protocol="HTTPS" host="${worker.soap.host}" port="${worker.soap.port}">
+            <tls:context>
+                <tls:trust-store path="${SOA_TRUSTSTORE}" type="PKCS12" password="${SOA_STORE_PASSWORD}"/>
+            </tls:context>
+        </http:request-connection>
+    </http:request-config>
+
+    <flow name="callWorkerSoap">
+        <http:listener config-ref="workerBridge" path="/soap/worker" allowedMethods="POST">
+            <http:response statusCode="#[attributes.statusCode]">
+                <http:headers><![CDATA[#[{
+                    'Content-Type': attributes.headers.'content-type' default 'text/xml; charset=UTF-8'
+                }]]]></http:headers>
+            </http:response>
+            <http:error-response statusCode="502">
+                <http:body>#[ 'Worker SOAP transport unavailable' ]</http:body>
+            </http:error-response>
+        </http:listener>
+
+        <http:request config-ref="workerSoap" method="POST" path="/workers/WorkerSoapService"
+                      responseTimeout="6000">
+            <http:headers><![CDATA[#[{
+                'Content-Type': attributes.headers.'content-type' default 'text/xml; charset=UTF-8',
+                'SOAPAction': attributes.headers.'soapaction' default '""'
+            }]]]></http:headers>
+            <http:response-validator>
+                <http:success-status-code-validator values="200,500"/>
+            </http:response-validator>
+        </http:request>
+    </flow>
+</mule>

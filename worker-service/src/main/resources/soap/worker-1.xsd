@@ -1,0 +1,190 @@
+<?xml version='1.0' encoding='UTF-8'?><!-- Published by XML-WS Runtime (https://github.com/eclipse-ee4j/metro-jax-ws). Runtime's version is Eclipse Metro/4.0.3.payara-p1 (metro-4.0.3.payara-maintenance-004e4e3; 2023-11-08T12:59:53+0000) XMLWS-Impl/4.0.2 XMLWS-API/4.0.1 XMLB-Impl/4.0.4 XMLB-API/4.0.1 git-revision#004e4e3. --><xs:schema xmlns:tns="urn:soa:lab4:worker" xmlns:ns1="urn:soa:lab4:types" xmlns:xs="http://www.w3.org/2001/XMLSchema" version="1.0" targetNamespace="urn:soa:lab4:worker">
+
+<xs:import namespace="urn:soa:lab4:types" schemaLocation="worker-2.xsd"/>
+
+<xs:element name="countWorkersWithSalaryLessThan" type="tns:countWorkersWithSalaryLessThan"/>
+
+<xs:element name="countWorkersWithSalaryLessThanResponse" type="tns:countWorkersWithSalaryLessThanResponse"/>
+
+<xs:element name="createWorker" type="tns:createWorker"/>
+
+<xs:element name="createWorkerResponse" type="tns:createWorkerResponse"/>
+
+<xs:element name="deleteWorker" type="tns:deleteWorker"/>
+
+<xs:element name="deleteWorkerResponse" type="tns:deleteWorkerResponse"/>
+
+<xs:element name="getUniqueSalaries" type="tns:getUniqueSalaries"/>
+
+<xs:element name="getUniqueSalariesResponse" type="tns:getUniqueSalariesResponse"/>
+
+<xs:element name="getWorker" type="tns:getWorker"/>
+
+<xs:element name="getWorkerResponse" type="tns:getWorkerResponse"/>
+
+<xs:element name="indexOrganizationSalaries" type="tns:indexOrganizationSalaries"/>
+
+<xs:element name="indexOrganizationSalariesResponse" type="tns:indexOrganizationSalariesResponse"/>
+
+<xs:element name="internalToken" nillable="true" type="xs:string"/>
+
+<xs:element name="listWorkers" type="tns:listWorkers"/>
+
+<xs:element name="listWorkersResponse" type="tns:listWorkersResponse"/>
+
+<xs:element name="moveWorker" type="tns:moveWorker"/>
+
+<xs:element name="moveWorkerResponse" type="tns:moveWorkerResponse"/>
+
+<xs:element name="sumSalaries" type="tns:sumSalaries"/>
+
+<xs:element name="sumSalariesResponse" type="tns:sumSalariesResponse"/>
+
+<xs:element name="updateWorker" type="tns:updateWorker"/>
+
+<xs:element name="updateWorkerResponse" type="tns:updateWorkerResponse"/>
+
+<xs:complexType name="getWorker">
+<xs:sequence>
+<xs:element name="workerId" type="xs:string" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="getWorkerResponse">
+<xs:sequence>
+<xs:element name="worker" type="ns1:Worker" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="createWorker">
+<xs:sequence>
+<xs:element name="worker" type="ns1:WorkerInput" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="createWorkerResponse">
+<xs:sequence>
+<xs:element name="worker" type="ns1:Worker" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="getUniqueSalaries">
+<xs:sequence/>
+</xs:complexType>
+
+<xs:complexType name="getUniqueSalariesResponse">
+<xs:sequence>
+<xs:element name="salaries" type="ns1:Salaries" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="indexOrganizationSalaries">
+<xs:sequence>
+<xs:element name="organizationId" type="xs:string" minOccurs="0"/>
+<xs:element name="coefficient" type="xs:string" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="indexOrganizationSalariesResponse">
+<xs:sequence>
+<xs:element name="result" type="ns1:IndexResult" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="listWorkers">
+<xs:sequence>
+<xs:element name="parameter" type="ns1:QueryParameter" minOccurs="0" maxOccurs="unbounded"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="listWorkersResponse">
+<xs:sequence>
+<xs:element name="page" type="ns1:WorkerPage" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="updateWorker">
+<xs:sequence>
+<xs:element name="workerId" type="xs:string" minOccurs="0"/>
+<xs:element name="worker" type="ns1:WorkerInput" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="updateWorkerResponse">
+<xs:sequence>
+<xs:element name="worker" type="ns1:Worker" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="deleteWorker">
+<xs:sequence>
+<xs:element name="workerId" type="xs:string" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="deleteWorkerResponse">
+<xs:sequence/>
+</xs:complexType>
+
+<xs:complexType name="sumSalaries">
+<xs:sequence/>
+</xs:complexType>
+
+<xs:complexType name="sumSalariesResponse">
+<xs:sequence>
+<xs:element name="value" type="xs:double"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="moveWorker">
+<xs:sequence>
+<xs:element name="workerId" type="xs:string" minOccurs="0"/>
+<xs:element name="from" type="xs:string" minOccurs="0"/>
+<xs:element name="to" type="xs:string" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="moveWorkerResponse">
+<xs:sequence>
+<xs:element name="worker" type="ns1:Worker" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="countWorkersWithSalaryLessThan">
+<xs:sequence>
+<xs:element name="value" type="xs:string" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="countWorkersWithSalaryLessThanResponse">
+<xs:sequence>
+<xs:element name="value" type="xs:long"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:simpleType name="position">
+<xs:restriction base="xs:string">
+<xs:enumeration value="DIRECTOR"/>
+<xs:enumeration value="MANAGER"/>
+<xs:enumeration value="COOK"/>
+</xs:restriction>
+</xs:simpleType>
+
+<xs:simpleType name="status">
+<xs:restriction base="xs:string">
+<xs:enumeration value="FIRED"/>
+<xs:enumeration value="HIRED"/>
+<xs:enumeration value="RECOMMENDED_FOR_PROMOTION"/>
+<xs:enumeration value="REGULAR"/>
+</xs:restriction>
+</xs:simpleType>
+
+<xs:simpleType name="color">
+<xs:restriction base="xs:string">
+<xs:enumeration value="GREEN"/>
+<xs:enumeration value="RED"/>
+<xs:enumeration value="YELLOW"/>
+<xs:enumeration value="BROWN"/>
+</xs:restriction>
+</xs:simpleType>
+</xs:schema>

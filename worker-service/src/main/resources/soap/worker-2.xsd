@@ -1,0 +1,96 @@
+<?xml version='1.0' encoding='UTF-8'?><!-- Published by XML-WS Runtime (https://github.com/eclipse-ee4j/metro-jax-ws). Runtime's version is Eclipse Metro/4.0.3.payara-p1 (metro-4.0.3.payara-maintenance-004e4e3; 2023-11-08T12:59:53+0000) XMLWS-Impl/4.0.2 XMLWS-API/4.0.1 XMLB-Impl/4.0.4 XMLB-API/4.0.1 git-revision#004e4e3. --><xs:schema xmlns:tns="urn:soa:lab4:types" xmlns:ns1="urn:soa:lab4:worker" xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="qualified" version="1.0" targetNamespace="urn:soa:lab4:types">
+
+<xs:import namespace="urn:soa:lab4:worker" schemaLocation="worker-1.xsd"/>
+
+<xs:element name="ServiceFault" nillable="true" type="tns:ServiceFaultDetail"/>
+
+<xs:complexType name="Worker">
+<xs:complexContent>
+<xs:extension base="tns:WorkerInput">
+<xs:sequence>
+<xs:element name="id" type="xs:int" minOccurs="0"/>
+<xs:element name="creationDate" type="xs:date" minOccurs="0"/>
+</xs:sequence>
+</xs:extension>
+</xs:complexContent>
+</xs:complexType>
+
+<xs:complexType name="WorkerInput">
+<xs:sequence>
+<xs:element name="name" type="xs:string" minOccurs="0"/>
+<xs:element name="coordinates" type="tns:Coordinates" minOccurs="0"/>
+<xs:element name="salary" type="xs:float" minOccurs="0"/>
+<xs:element name="startDate" type="xs:date" minOccurs="0"/>
+<xs:element name="position" type="ns1:position" minOccurs="0"/>
+<xs:element name="status" type="ns1:status" minOccurs="0"/>
+<xs:element name="person" type="tns:Person" minOccurs="0"/>
+<xs:element name="organizationId" type="xs:long" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="Coordinates">
+<xs:sequence>
+<xs:element name="x" type="xs:long" minOccurs="0"/>
+<xs:element name="y" type="xs:int" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="Person">
+<xs:sequence>
+<xs:element name="height" type="xs:double" minOccurs="0"/>
+<xs:element name="eyeColor" type="ns1:color" minOccurs="0"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="ServiceFaultDetail">
+<xs:sequence>
+<xs:element name="status" type="xs:int"/>
+<xs:element name="code" type="xs:string"/>
+<xs:element name="message" type="xs:string"/>
+<xs:element name="violation" type="tns:FieldViolation" minOccurs="0" maxOccurs="unbounded"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="FieldViolation">
+<xs:sequence>
+<xs:element name="field" type="xs:string"/>
+<xs:element name="message" type="xs:string"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="Salaries">
+<xs:sequence>
+<xs:element name="salary" type="xs:float" minOccurs="0" maxOccurs="unbounded"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="IndexResult">
+<xs:sequence>
+<xs:element name="organizationId" type="xs:long"/>
+<xs:element name="updatedWorkers" type="xs:int"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="QueryParameter">
+<xs:sequence>
+<xs:element name="name" type="xs:string"/>
+<xs:element name="value" type="xs:string"/>
+</xs:sequence>
+</xs:complexType>
+
+<xs:complexType name="WorkerPage">
+<xs:sequence>
+<xs:element name="page" type="xs:int"/>
+<xs:element name="size" type="xs:int"/>
+<xs:element name="totalPages" type="xs:int"/>
+<xs:element name="totalElements" type="xs:long"/>
+<xs:element name="workers" minOccurs="0">
+<xs:complexType>
+<xs:sequence>
+<xs:element name="worker" type="tns:Worker" minOccurs="0" maxOccurs="unbounded"/>
+</xs:sequence>
+</xs:complexType>
+</xs:element>
+</xs:sequence>
+</xs:complexType>
+</xs:schema>

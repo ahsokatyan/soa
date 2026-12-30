@@ -3,6 +3,7 @@ package ru.itmo.soa.worker;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.*;
 import jakarta.ws.rs.ext.*;
+import java.util.concurrent.CompletionException;
 import java.util.logging.*;
 import ru.itmo.soa.common.*;
 
@@ -10,6 +11,9 @@ import ru.itmo.soa.common.*;
 public class Errors implements ExceptionMapper<Exception> {
     @Context UriInfo uri;
     public Response toResponse(Exception error) {
+        while (error instanceof CompletionException && error.getCause() instanceof Exception cause) {
+            error = cause;
+        }
         ApiException api;
         if(error instanceof ApiException known) api=known;
         else if(error instanceof WebApplicationException web) {
