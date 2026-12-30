@@ -1,24 +1,34 @@
 package ru.itmo.soa.hr;
 
-import org.springframework.http.*;
-import org.springframework.web.bind.annotation.*;
-import ru.itmo.soa.common.*;
-import ru.itmo.soa.common.Models.*;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import ru.itmo.soa.common.Xml;
 
-@RestController @RequestMapping(value="/api/hr",produces="application/xml")
+@RestController
+@RequestMapping(value = "/api/hr", produces = MediaType.APPLICATION_XML_VALUE)
 public class HrController {
-    private final WorkerClient worker;
-    public HrController(WorkerClient worker) { this.worker=worker; }
+    private final HrOperations hr;
+
+    public HrController(HrOperations hr) {
+        this.hr = hr;
+    }
+
     @PostMapping("/move/{workerId}/{from}/{to}")
-    public ResponseEntity<byte[]> move(@PathVariable("workerId") String workerId,@PathVariable("from") String from,@PathVariable("to") String to) {
-        int id=Validation.workerId(workerId); long source=Validation.positiveLong(from,"id-from"),target=Validation.positiveLong(to,"id-to");
-        if(source == target) throw new ApiException(409,"ORGANIZATION_MOVE_CONFLICT","Исходная и целевая организации совпадают");
-        return xml(worker.post("/internal/move/" + id + "/" + source + "/" + target,Worker.class,"worker"));
+    public ResponseEntity<byte[]> move(@PathVariable String workerId, @PathVariable String from,
+                                       @PathVariable String to) {
+        return xml(hr.move(workerId, from, to));
     }
+
     @PostMapping("/index/all/{org}/{coeff}")
-    public ResponseEntity<byte[]> index(@PathVariable("org") String org,@PathVariable("coeff") String coeff) {
-        long id=Validation.positiveLong(org,"org-id"); double value=Validation.coefficient(coeff);
-        return xml(worker.post("/internal/index/" + id + "/" + value,IndexResult.class,"indexResult"));
+    public ResponseEntity<byte[]> index(@PathVariable String org, @PathVariable String coeff) {
+        return xml(hr.index(org, coeff));
     }
-    static ResponseEntity<byte[]> xml(Object value) { return ResponseEntity.ok().contentType(MediaType.APPLICATION_XML).body(Xml.bytes(value)); }
+
+    static ResponseEntity<byte[]> xml(Object value) {
+        return ResponseEntity.ok().contentType(MediaType.APPLICATION_XML).body(Xml.bytes(value));
+    }
 }
