@@ -19,7 +19,11 @@ function Stop-LocalProcess([string]$Service, [string]$CommandPath) {
 }
 Stop-LocalProcess 'hr' (Join-Path $runtimeDir 'apps/hr-service.jar')
 if (-not $ClientOnly) {
-    & "$($settings.PayaraDir)/bin/asadmin.bat" --host 127.0.0.1 --port 14848 stop-domain domain1
-    if ($LASTEXITCODE -ne 0) { throw 'Payara stop failed; check whether it is running.' }
-    Stop-LocalProcess 'consul' $settings.ConsulExe
+    Stop-LocalProcess 'mule' "-Dmule.base=$runtimeDir"
+    try {
+        & "$($settings.PayaraDir)/bin/asadmin.bat" --host 127.0.0.1 --port 14848 stop-domain domain1
+        if ($LASTEXITCODE -ne 0) { throw 'Payara stop failed; check whether it is running.' }
+    } finally {
+        Stop-LocalProcess 'consul' $settings.ConsulExe
+    }
 }

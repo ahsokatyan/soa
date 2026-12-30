@@ -7,6 +7,7 @@ import java.security.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import javax.net.ssl.*;
 import javax.xml.XMLConstants;
 import javax.xml.parsers.*;
@@ -22,7 +23,8 @@ public final class DeployTool {
     private static Path root;
     private static final String DOMAIN="runtime/payara-domains/soa";
     private static int workerPort,clientPort,adminPort,offset;
-    private static int redirectPort,hr1Port,hr2Port,consulPort;
+    private static int redirectPort,hr1Port,hr2Port,consulPort,mulePort;
+    private static final String HR_SOAP_NS="urn:soa:lab4:hr";
     private static final String PUBLIC_HOST=System.getenv().getOrDefault("PUBLIC_HOST","localhost");
     private static final String PUBLIC_BIND=System.getenv().getOrDefault("PUBLIC_BIND","127.0.0.1");
     private static final List<String> created=new ArrayList<>();
@@ -39,6 +41,7 @@ public final class DeployTool {
         }
         if(args.length >= 6) { adminPort=port(args[4]); offset=Integer.parseInt(args[5]); }
         consulPort=configuredPort("CONSUL_PORT",8500+offset);
+        mulePort=configuredPort("MULE_BRIDGE_PORT",8501+offset);
         switch(args[0]) {
             case "verify" -> verify();
             case "db-password" -> databasePassword();
@@ -49,6 +52,7 @@ public final class DeployTool {
             case "stop-process" -> stopProcess(args[2]);
             case "wait-consul" -> waitForConsul();
             case "wait-worker" -> waitFor(workerBase()+"/workers?size=1","workerPage");
+            case "wait-mule" -> waitFor(muleBase()+"/healthz",null);
             case "wait-hr" -> {
                 String instance=args[4];
                 String actual=waitFor(https(hrPort(instance))+"/healthz",null).trim();
@@ -117,7 +121,7 @@ public final class DeployTool {
     private static void checkPorts() throws Exception {
         var sockets=new ArrayList<ServerSocket>();
         if (!Set.of("127.0.0.1","0.0.0.0").contains(PUBLIC_BIND)) throw new IllegalArgumentException("PUBLIC_BIND must be 127.0.0.1 or 0.0.0.0");
-        int[] values={workerPort,clientPort,redirectPort,hr1Port,hr2Port,adminPort,consulPort,8300+offset,8301+offset,
+        int[] values={workerPort,clientPort,redirectPort,hr1Port,hr2Port,adminPort,consulPort,mulePort,8300+offset,8301+offset,
             3700+offset,3820+offset,3920+offset,6666+offset};
         var unique=new HashSet<Integer>();
         try {
@@ -148,8 +152,8 @@ public final class DeployTool {
         configureDomain();
         configureProxy();
         configureConsul();
-        System.out.printf("HTTPS Worker %d, HAProxy %d (HTTP redirect %d), HR %d/%d and Consul %d.%n",
-            workerPort,clientPort,redirectPort,hr1Port,hr2Port,consulPort);
+        System.out.printf("HTTPS Worker %d, HAProxy %d (HTTP redirect %d), HR %d/%d, Consul %d and Mule %d (loopback).%n",
+            workerPort,clientPort,redirectPort,hr1Port,hr2Port,consulPort,mulePort);
     }
 
     private static void configureProxy() throws IOException {
@@ -229,7 +233,9 @@ public final class DeployTool {
     }
     private static void keytool(String password,String... args) throws Exception {
         var command=new ArrayList<String>(); String binary=System.getProperty("os.name").startsWith("Windows") ? "keytool.exe" : "keytool";
-        command.add(Path.of(System.getProperty("java.home"),"bin",binary).toString()); command.addAll(List.of(args));
+        command.add(Path.of(System.getProperty("java.home"),"bin",binary).toString());
+        command.addAll(List.of("-J-Xms16m","-J-Xmx96m","-J-XX:ActiveProcessorCount=2","-J-XX:+UseSerialGC"));
+        command.addAll(List.of(args));
         var launch=new ProcessBuilder(command).inheritIO();
         launch.environment().put("SOA_KEYTOOL_PASSWORD",password);
         if(launch.start().waitFor() != 0) throw new IOException("keytool failed");
@@ -253,6 +259,7 @@ public final class DeployTool {
             case "hr-1","hr-2" -> "apps/hr-service.jar";
             case "haproxy" -> "runtime/haproxy.cfg";
             case "consul" -> "runtime/consul.d";
+            case "mule" -> "servers/mule-standalone-4.12.0";
             default -> throw new IllegalArgumentException("Unknown service: " + service);
         };
         Path file=path("runtime/"+service+".pid");
@@ -275,7 +282,15 @@ public final class DeployTool {
                 throw new IOException("PID "+pid+" does not identify this installation's "+service);
             }
             if(!handle.get().destroy() && handle.get().isAlive()) throw new IOException("Cannot stop "+service+" ("+pid+")");
-            handle.get().onExit().get(30,TimeUnit.SECONDS);
+            try {
+                handle.get().onExit().get(30,TimeUnit.SECONDS);
+            } catch(TimeoutException timeout) {
+                if (!service.equals("mule")) throw timeout;
+                // HR has already stopped. This Mule process only relays requests and owns no application data.
+                System.err.println("Mule did not exit after 30 seconds; terminating its recorded process.");
+                if (!handle.get().destroyForcibly() && handle.get().isAlive()) throw timeout;
+                handle.get().onExit().get(10,TimeUnit.SECONDS);
+            }
             System.out.println("Stopped "+service);
         }
         Files.deleteIfExists(file);
@@ -283,6 +298,7 @@ public final class DeployTool {
     private static String workerBase() { return "https://localhost:"+workerPort+"/workers/api"; }
     private static String https(int port) { return "https://localhost:"+port; }
     private static String clientBase() { return https(clientPort); }
+    private static String muleBase() { return "http://127.0.0.1:"+mulePort; }
     private static HttpClient client() throws Exception {
         if(client == null) {
             var store=KeyStore.getInstance("PKCS12"); try(var input=Files.newInputStream(path("runtime/certs/truststore.p12"))) { store.load(input,Files.readString(path("runtime/secrets/store-password")).trim().toCharArray()); }
@@ -361,6 +377,14 @@ public final class DeployTool {
     }
 
     private static void status() throws Exception {
+        String soapUrl=clientBase()+"/soap/hr";
+        var wsdl=read(request("GET",soapUrl+"?wsdl",null,200,null)).getDocumentElement();
+        if(!"definitions".equals(wsdl.getLocalName()) || !wsdl.getAttribute("targetNamespace").equals(HR_SOAP_NS)) {
+            throw new IOException("Unexpected HR WSDL at "+soapUrl);
+        }
+        checkSoap(soapUrl);
+        checkMule();
+        System.out.println("PASS: HR WSDL and typed SOAP fault; Worker REST response through Mule ESB");
         request("GET",workerBase()+"/workers?size=1",null,200,"workerPage");
         request("GET",clientBase()+"/api/workers?size=1",null,200,"workerPage");
         var redirect=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+redirectPort+"/docs/index.html?check=1"))
@@ -371,6 +395,31 @@ public final class DeployTool {
             throw new IOException("Unexpected HTTP redirect on port "+redirectPort);
         }
         System.out.println("PASS: HTTPS Worker and HR API; HTTP redirects to "+expected);
+    }
+    private static void checkSoap(String url) throws Exception {
+        String payload="""
+            <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:hr="urn:soa:lab4:hr">
+              <soap:Body><hr:moveWorker><hr:workerId>0</hr:workerId><hr:from>10</hr:from><hr:to>20</hr:to></hr:moveWorker></soap:Body>
+            </soap:Envelope>
+            """;
+        var probe=HttpRequest.newBuilder(URI.create(url)).version(HttpClient.Version.HTTP_1_1)
+            .timeout(Duration.ofSeconds(8)).header("Content-Type","text/xml; charset=UTF-8").header("SOAPAction","\"\"")
+            .POST(HttpRequest.BodyPublishers.ofString(payload,StandardCharsets.UTF_8)).build();
+        var response=client().send(probe,HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if(response.statusCode()!=500 || elements(read(response.body()),
+            "//*[local-name()='ServiceFault' and namespace-uri()='urn:soa:lab4:types']/*[local-name()='code' and text()='BAD_REQUEST']").isEmpty()) {
+            throw new IOException("HR SOAP fault probe failed at "+url+" (HTTP "+response.statusCode()+")");
+        }
+    }
+    private static void checkMule() throws Exception {
+        String token=Files.readString(path("runtime/secrets/internal-token")).trim();
+        var probe=HttpRequest.newBuilder(URI.create(muleBase()+"/worker/internal/index/0/1"))
+            .timeout(Duration.ofSeconds(10)).header("X-Internal-Token",token)
+            .POST(HttpRequest.BodyPublishers.noBody()).build();
+        var response=client().send(probe,HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        if(response.statusCode()!=400 || elements(read(response.body()),"/error/code[text()='BAD_REQUEST']").isEmpty()) {
+            throw new IOException("Worker REST probe through Mule failed (HTTP "+response.statusCode()+")");
+        }
     }
     private static void smoke() throws Exception {
         int passed=0;
@@ -399,7 +448,7 @@ public final class DeployTool {
         }
     }
     private static DocumentBuilder builder() throws Exception {
-        var factory=DocumentBuilderFactory.newInstance(); factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl",true); factory.setFeature("http://xml.org/sax/features/external-general-entities",false); factory.setFeature("http://xml.org/sax/features/external-parameter-entities",false); return factory.newDocumentBuilder();
+        var factory=DocumentBuilderFactory.newInstance(); factory.setNamespaceAware(true); factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl",true); factory.setFeature("http://xml.org/sax/features/external-general-entities",false); factory.setFeature("http://xml.org/sax/features/external-parameter-entities",false); return factory.newDocumentBuilder();
     }
     private static Document read(Path file) throws Exception { return builder().parse(file.toFile()); }
     private static Document read(String xml) throws Exception { return builder().parse(new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8))); }

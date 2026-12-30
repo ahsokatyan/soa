@@ -1,7 +1,8 @@
-param([switch]$SkipBuild, [switch]$ClientOnly)
+param([switch]$SkipBuild, [switch]$ClientOnly, [string]$MuleJavaHome = $env:SOA_MULE_JAVA_HOME)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'local-env.ps1')
 Set-Location -LiteralPath $projectRoot
+$muleProject = Join-Path $projectRoot 'integration/mule-hr-bridge'
 if (-not $SkipBuild) { & "$projectRoot/mvnw.cmd" -B -ntp package; if ($LASTEXITCODE -ne 0) { throw 'Build failed' } }
 $asadmin = Join-Path $settings.PayaraDir 'bin/asadmin.bat'
 $adminArguments = @('--host','127.0.0.1','--port','14848')
@@ -28,6 +29,22 @@ if (-not $ClientOnly) {
     Assert-FreePort 14848
     Assert-FreePort $settings.WorkerPort
     Assert-FreePort $settings.ConsulPort
+    Assert-FreePort $mulePort
+    if (-not $MuleJavaHome) { $MuleJavaHome = $env:JAVA_HOME }
+    $muleJava = Join-Path $MuleJavaHome 'bin/java.exe'
+    $javaRelease = Join-Path $MuleJavaHome 'release'
+    if (-not (Test-Path -LiteralPath $muleJava) -or -not (Test-Path -LiteralPath $javaRelease) -or
+        (Get-Content -LiteralPath $javaRelease -Raw) -notmatch '(?m)^JAVA_VERSION="17(?:\.|"|-)') {
+        throw 'Set -MuleJavaHome to a JDK 17 installation or use JDK 17 on PATH.'
+    }
+    $muleHome = & "$PSScriptRoot/prepare-mule.ps1" -Install
+    if (-not $SkipBuild) {
+        & "$projectRoot/mvnw.cmd" -B -ntp -f "$muleProject/pom.xml" '-DskipAST=true' package
+        if ($LASTEXITCODE -ne 0) { throw 'Mule application build failed' }
+    }
+    $muleApps = Join-Path $muleHome 'apps'
+    New-Item -ItemType Directory -Force -Path $muleApps | Out-Null
+    Copy-Item -LiteralPath "$muleProject/target/mule-hr-bridge-1.0.0-mule-application.jar" -Destination "$muleApps/mule-hr-bridge.jar" -Force
     $consulArguments = @('agent','-dev','-bind=127.0.0.1','-client=127.0.0.1',"-http-port=$($settings.ConsulPort)")
     $consul = Start-Process -FilePath $settings.ConsulExe -ArgumentList $consulArguments -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput "$runtimeDir/logs/consul.out.log" -RedirectStandardError "$runtimeDir/logs/consul.err.log"
     [IO.File]::WriteAllText("$runtimeDir/config/consul.pid",[string]$consul.Id)
@@ -57,6 +74,13 @@ if (-not $ClientOnly) {
     if ($LASTEXITCODE -ne 0) { throw 'Payara could not start. If already running, stop it with stop-local.ps1 before rebuilding.' }
     & $asadmin @adminArguments deploy --force=true --name workers "$projectRoot/worker-ear/target/workers.ear"
     if ($LASTEXITCODE -ne 0) { throw 'Worker deployment failed. Check Payara server.log.' }
+    $muleArguments = @("-Dmule.home=$muleHome", "-Dmule.base=$muleHome", "-Dworker.bridge.port=$mulePort",
+        "-Dworker.consul.port=$($settings.ConsulPort)", '--module-path', "$muleHome/lib/boot", "@$muleProject/mule-jvm.args") |
+        ForEach-Object { '"' + $_ + '"' }
+    $mule = Start-Process -FilePath $muleJava -ArgumentList $muleArguments -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput "$runtimeDir/logs/mule.out.log" -RedirectStandardError "$runtimeDir/logs/mule.err.log"
+    [IO.File]::WriteAllText("$runtimeDir/config/mule.pid",[string]$mule.Id)
+    Wait-LocalService "http://127.0.0.1:$mulePort/healthz"
 }
 $appsDir = Join-Path $runtimeDir 'apps'
 New-Item -ItemType Directory -Force -Path $appsDir | Out-Null
@@ -67,7 +91,6 @@ $arguments = @('-Xms64m','-Xmx384m','-jar',$jar)
 $quotedArguments = $arguments | ForEach-Object { '"' + $_ + '"' }
 $process = Start-Process -FilePath $java -ArgumentList $quotedArguments -WorkingDirectory $projectRoot -WindowStyle Hidden -PassThru -RedirectStandardOutput "$runtimeDir/logs/hr.out.log" -RedirectStandardError "$runtimeDir/logs/hr.err.log"
 [IO.File]::WriteAllText("$runtimeDir/config/hr.pid",[string]$process.Id)
-Wait-LocalService "$env:SOA_WORKER_URL/workers?size=1"
 Wait-LocalService "https://localhost:$($settings.ClientPort)/api/workers?size=1"
 Write-Host "Spring Boot HR process $($process.Id) ready. Client: https://localhost:$($settings.ClientPort)/"
 Write-Host "Worker: $env:SOA_WORKER_URL/workers"

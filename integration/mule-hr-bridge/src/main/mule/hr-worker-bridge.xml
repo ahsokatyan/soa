@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mule xmlns="http://www.mulesoft.org/schema/mule/core"
+      xmlns:http="http://www.mulesoft.org/schema/mule/http"
+      xmlns:tls="http://www.mulesoft.org/schema/mule/tls"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="
+          http://www.mulesoft.org/schema/mule/core http://www.mulesoft.org/schema/mule/core/current/mule.xsd
+          http://www.mulesoft.org/schema/mule/http http://www.mulesoft.org/schema/mule/http/current/mule-http.xsd
+          http://www.mulesoft.org/schema/mule/tls http://www.mulesoft.org/schema/mule/tls/current/mule-tls.xsd">
+    <configuration-properties file="bridge.properties"/>
+
+    <http:listener-config name="hrBridge">
+        <http:listener-connection host="127.0.0.1" port="${worker.bridge.port}"/>
+    </http:listener-config>
+    <http:request-config name="consul">
+        <http:request-connection host="127.0.0.1" port="${worker.consul.port}"/>
+    </http:request-config>
+    <http:request-config name="workerRest">
+        <http:request-connection protocol="HTTPS">
+            <tls:context>
+                <tls:trust-store path="${SOA_TRUSTSTORE}" type="PKCS12" password="${SOA_STORE_PASSWORD}"/>
+            </tls:context>
+        </http:request-connection>
+    </http:request-config>
+
+    <flow name="health">
+        <http:listener config-ref="hrBridge" path="/healthz" allowedMethods="GET"/>
+        <set-payload value="mule" mimeType="text/plain"/>
+    </flow>
+
+    <flow name="routeHrOperationToWorker">
+        <http:listener config-ref="hrBridge" path="/worker/internal/*" allowedMethods="POST">
+            <http:response statusCode="#[attributes.statusCode]">
+                <http:headers><![CDATA[#[{
+                    'Content-Type': attributes.headers.'content-type' default 'application/xml'
+                }]]]></http:headers>
+            </http:response>
+            <http:error-response statusCode="502">
+                <http:body>#[ 'Worker REST transport unavailable' ]</http:body>
+            </http:error-response>
+        </http:listener>
+        <set-variable variableName="workerPath" value="#[attributes.requestPath replace /^\/worker/ with '']"/>
+        <set-variable variableName="token" value="#[attributes.headers.'x-internal-token' default '']"/>
+        <choice>
+            <when expression="#[not (vars.workerPath matches /^\/internal\/(move\/[0-9]+\/[0-9]+\/[0-9]+|index\/[0-9]+\/[0-9.E+\-]+)$/)]">
+                <raise-error type="APP:INVALID_WORKER_ROUTE" description="Unknown HR operation"/>
+            </when>
+        </choice>
+        <http:request config-ref="consul" method="GET" path="/v1/health/service/${worker.service.name}"
+                      responseTimeout="2000" target="registrations" followRedirects="false">
+            <http:query-params>#[{'passing': 'true'}]</http:query-params>
+        </http:request>
+        <set-variable variableName="worker" value="#[((vars.registrations map ((entry) -> entry.Service)) filter ((service) ->
+            ((service.Address default '') matches /^[a-zA-Z0-9.-]+$|^[0-9a-fA-F.]*:[0-9a-fA-F.:]+$/)
+            and ((service.Port default 0) > 0) and (service.Port &lt;= 65535)
+            and ((service.Meta.path default '') matches /^\/[a-zA-Z0-9._~\/-]+[^\/]$/)))[0] default null]"/>
+        <choice>
+            <when expression="#[vars.worker == null]">
+                <raise-error type="APP:WORKER_UNAVAILABLE" description="Consul has no healthy Worker"/>
+            </when>
+        </choice>
+        <set-variable variableName="workerHost" value="#[if (vars.worker.Address contains ':') '[' ++ vars.worker.Address ++ ']' else vars.worker.Address]"/>
+        <http:request config-ref="workerRest" method="POST" responseTimeout="6000" followRedirects="false"
+                      url="#[ 'https://' ++ vars.workerHost ++ ':' ++ (vars.worker.Port as String) ++ vars.worker.Meta.path ++ vars.workerPath ]">
+            <http:body>#[null]</http:body>
+            <http:headers>#[{'Accept': 'application/xml', 'X-Internal-Token': vars.token}]</http:headers>
+            <http:response-validator>
+                <http:success-status-code-validator values="200,400,404,409,422"/>
+            </http:response-validator>
+        </http:request>
+    </flow>
+</mule>

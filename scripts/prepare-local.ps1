@@ -1,4 +1,4 @@
-param([int]$WorkerPort = 8443, [int]$ClientPort = 8444, [int]$ConsulPort = 8500)
+param([int]$WorkerPort = 8443, [int]$ClientPort = 8444, [int]$ConsulPort = 8500, [int]$MulePort = 8501)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $runtimeDir = Join-Path $projectRoot '.runtime'
@@ -57,6 +57,7 @@ $settings = @{
     WorkerPort = $WorkerPort
     ClientPort = $ClientPort
     ConsulPort = $ConsulPort
+    MulePort = $MulePort
     PayaraDir = $payaraDir
     ConsulExe = $consulExe
     StorePassword = $storePassword

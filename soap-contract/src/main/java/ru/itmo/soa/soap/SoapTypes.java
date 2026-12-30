@@ -73,6 +73,29 @@ public final class SoapTypes {
             }
             return result;
         }
+
+        public Models.Worker toDomain() {
+            var result = new Models.Worker();
+            result.id = id;
+            result.creationDate = creationDate;
+            result.name = name;
+            result.salary = salary;
+            result.startDate = startDate;
+            result.position = position;
+            result.status = status;
+            result.organizationId = organizationId;
+            if (coordinates != null) {
+                result.coordinates = new Models.Coordinates();
+                result.coordinates.x = coordinates.x;
+                result.coordinates.y = coordinates.y;
+            }
+            if (person != null) {
+                result.person = new Models.Person();
+                result.person.height = person.height;
+                result.person.eyeColor = person.eyeColor;
+            }
+            return result;
+        }
     }
 
     @XmlAccessorType(XmlAccessType.FIELD)
@@ -86,6 +109,10 @@ public final class SoapTypes {
             result.organizationId = source.organizationId;
             result.updatedWorkers = source.updatedWorkers;
             return result;
+        }
+
+        public Models.IndexResult toDomain() {
+            return new Models.IndexResult(organizationId, updatedWorkers);
         }
     }
 

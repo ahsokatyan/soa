@@ -7,8 +7,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $projectRoot
-if (-not (Test-Path -LiteralPath 'dist/soa3-helios.tar.gz')) {
-    throw 'Build dist/soa3-helios.tar.gz with scripts/package-helios.ps1 first.'
+if (-not (Test-Path -LiteralPath 'dist/soa4-soap2-helios.tar.gz')) {
+    throw 'Build dist/soa4-soap2-helios.tar.gz with scripts/package-helios.ps1 first.'
 }
 $testFile = '.runtime/test-helios-config.sh'
 New-Item -ItemType Directory -Force -Path '.runtime' | Out-Null

@@ -5,8 +5,6 @@ import javax.net.ssl.*;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.*;
-import java.nio.file.*;
-import java.security.KeyStore;
 import java.time.Duration;
 import java.util.Map;
 import java.util.logging.*;
@@ -17,21 +15,24 @@ import ru.itmo.soa.common.Models.*;
 public class WorkerClient {
     private final HttpClient client;
     private final URI configuredWorker;
+    private final URI muleWorker;
     private final String token, workerService;
     private final ConsulClient consul;
-    public WorkerClient() {
+    public WorkerClient(TrustManagerFactory trust) {
         String agent = Settings.get("CONSUL_URL", "");
         consul = agent.isBlank() ? null : new ConsulClient(agent);
         workerService = Settings.get("WORKER_SERVICE_NAME", "worker-service");
         configuredWorker = URI.create(Settings.get("WORKER_URL","https://localhost:8443/workers/api").replaceAll("/+$",""));
         if(!"https".equalsIgnoreCase(configuredWorker.getScheme()) || configuredWorker.getHost() == null)
             throw new IllegalStateException("Worker URL must use HTTPS");
+        muleWorker = URI.create(Settings.get("MULE_WORKER_BRIDGE_URL", "http://127.0.0.1:8501/worker").replaceAll("/+$", ""));
+        if (!"http".equals(muleWorker.getScheme()) || !"127.0.0.1".equals(muleWorker.getHost())
+            || muleWorker.getUserInfo() != null || muleWorker.getQuery() != null || muleWorker.getFragment() != null) {
+            throw new IllegalStateException("SOA_MULE_WORKER_BRIDGE_URL must use loopback HTTP");
+        }
         token=Settings.get("INTERNAL_TOKEN","");
         if(token.isBlank()) throw new IllegalStateException("SOA_INTERNAL_TOKEN is required");
         try {
-            var store=KeyStore.getInstance("PKCS12");
-            try(var input=Files.newInputStream(Path.of(Settings.get("TRUSTSTORE",".runtime/certs/truststore.p12")))) { store.load(input,Settings.get("STORE_PASSWORD","local-lab-password").toCharArray()); }
-            var trust=TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()); trust.init(store);
             var ssl=SSLContext.getInstance("TLS"); ssl.init(null,trust.getTrustManagers(),null);
             client=HttpClient.newBuilder().sslContext(ssl).connectTimeout(Duration.ofSeconds(3)).followRedirects(HttpClient.Redirect.NEVER).build();
         } catch(Exception e) { throw new IllegalStateException("Cannot initialize Worker TLS truststore",e); }
@@ -60,7 +61,7 @@ public class WorkerClient {
     }
     public <T> T post(String path,Class<T> type,String root) {
         try {
-            var request=HttpRequest.newBuilder(URI.create(workerBase() + path)).timeout(Duration.ofSeconds(8)).header("Accept","application/xml")
+            var request=HttpRequest.newBuilder(URI.create(muleWorker + path)).timeout(Duration.ofSeconds(10)).header("Accept","application/xml")
                 .header("X-Internal-Token",token).POST(HttpRequest.BodyPublishers.noBody()).build();
             var response=client.send(request,HttpResponse.BodyHandlers.ofByteArray());
             String contentType=response.headers().firstValue("Content-Type").orElse("");
@@ -72,7 +73,7 @@ public class WorkerClient {
             }
             throw upstream();
         } catch(InterruptedException e) { Thread.currentThread().interrupt(); throw upstream(); }
-        catch(IOException e) { Logger.getLogger(WorkerClient.class.getName()).log(Level.WARNING,"Worker service unavailable",e); throw upstream(); }
+        catch(IOException e) { Logger.getLogger(WorkerClient.class.getName()).log(Level.WARNING,"Mule Worker route unavailable",e); throw upstream(); }
         catch(ApiException e) { if(e.code.equals("MALFORMED_XML")) throw upstream(); throw e; }
     }
 
